@@ -23,6 +23,13 @@ This is a small simulator for that question. Six mock tools (read, compute, writ
 
 These numbers follow from the rules in the simulator, so read them as a worked example of the mechanisms, not as rates from real systems. With 1 to 3 transient failures and 3 attempts, about two thirds of timeout and rate-limit episodes recover, which is where the remaining spread between seeds comes from.
 
+## Local language models as the agent (in progress)
+`agentshiftbench/llm.py` runs the same tools and drifts with a local model (Ollama) choosing every step: call, re-read the schema, report or give up. Two prompts: `plain` describes the tool only; `contract` also states the contract the agent relies on (version 1, fresh data, one idempotency key for writes). Outcomes are scored with the same definitions as the rule-based policies, and a scripted agent that follows the contract prompt reproduces `contract_guard` exactly (`tests/test_llm.py`).
+```bash
+python3 -m agentshiftbench.llm            # 5 models x 2 prompts x 108 episodes; resumes if stopped
+python3 -m agentshiftbench.llm --summarise-only
+```
+
 ## Drifts
 
 | Drift | What the agent sees |
