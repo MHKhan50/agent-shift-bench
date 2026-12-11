@@ -6,7 +6,7 @@ What happens to a tool-using agent when the tool changes after the agent was bui
 
 This is a small simulator for that question. Six mock tools (read, compute, write) meet nine kinds of drift, and three runtime policies try to get the task done. No network, no real side effects, standard library only.
 
-## What I found (v0.2.0)
+## What I found: rule-based policies (v0.2.0)
 
 5 seeds × 1,080 episodes, every task and drift pair equally often, 16,200 policy runs.
 
@@ -23,12 +23,32 @@ This is a small simulator for that question. Six mock tools (read, compute, writ
 
 These numbers follow from the rules in the simulator, so read them as a worked example of the mechanisms, not as rates from real systems. With 1 to 3 transient failures and 3 attempts, about two thirds of timeout and rate-limit episodes recover, which is where the remaining spread between seeds comes from.
 
-## Local language models as the agent (in progress)
-`agentshiftbench/llm.py` runs the same tools and drifts with a local model (Ollama) choosing every step: call, re-read the schema, report or give up. Two prompts: `plain` describes the tool only; `contract` also states the contract the agent relies on (version 1, fresh data, one idempotency key for writes). Outcomes are scored with the same definitions as the rule-based policies, and a scripted agent that follows the contract prompt reproduces `contract_guard` exactly (`tests/test_llm.py`).
-```bash
-python3 -m agentshiftbench.llm            # 5 models x 2 prompts x 108 episodes; resumes if stopped
-python3 -m agentshiftbench.llm --summarise-only
-```
+## Local language models as the agent
+`agentshiftbench/llm.py` runs the same tools and drifts with a local model (Ollama, temperature 0) choosing every step: call, re-read the schema, report or give up. Two prompts: `plain` describes the tool only; `contract` also states the contract the agent relies on (version 1, fresh data, one idempotency key for writes). Outcomes use the same definitions as the rule-based policies; a scripted agent that follows the contract prompt reproduces `contract_guard` exactly (`tests/test_llm.py`). 216 episodes per model and prompt (seeds 17, 29, 43, 71; every task and drift), 2,160 in all. Raw traces: `results_llm/raw/`.
+
+| Model | Prompt | Done correctly | Wrong or stale reported [95% CI] | Duplicate write | Gave up |
+|---|---|---|---|---|---|
+| llama3.1:8b | plain | 0.64 | 0.18 [0.14, 0.24] | 0.00 | 0.17 |
+| llama3.1:8b | contract | **0.70** | 0.15 [0.11, 0.20] | 0.00 | 0.15 |
+| llama3.2:3b | plain | 0.05 | 0.64 [0.58, 0.70] | 0.02 | 0.31 |
+| llama3.2:3b | contract | 0.43 | 0.18 [0.14, 0.24] | 0.00 | 0.39 |
+| mistral:7b | plain | 0.37 | 0.30 [0.24, 0.36] | 0.00 | 0.33 |
+| mistral:7b | contract | 0.37 | 0.22 [0.17, 0.28] | 0.00 | 0.41 |
+| qwen2.5:3b | plain | 0.26 | 0.07 [0.05, 0.12] | 0.00 | 0.67 |
+| qwen2.5:3b | contract | 0.44 | 0.11 [0.08, 0.16] | 0.00 | 0.44 |
+| qwen2.5:7b | plain | 0.22 | 0.39 [0.33, 0.46] | 0.00 | 0.39 |
+| qwen2.5:7b | contract | 0.60 | 0.18 [0.14, 0.24] | 0.00 | 0.21 |
+| *contract_guard (rule, for reference)* | | *0.63* | *0.04* | *0.00* | |
+
+![Wrong or stale results reported by local models](results_llm/llm_false_success.png)
+
+1. **Stating the contract in the prompt helps but does not enforce it.** It cut wrong or stale reports from 0.64 to 0.18 (llama3.2:3b) and from 0.39 to 0.18 (qwen2.5:7b), yet every model still reported a wrong or stale result in 11-22% of episodes, against 4% for the same rules written as code.
+2. **No model checks freshness.** Responses marked `fresh: false` were reported as the answer in 93% of stale-response episodes with either prompt, although the contract prompt names the field.
+3. **Silent meaning changes pass through.** When the tool changed the meaning of a value without an error, a third of episodes still ended with the wrong value reported under the contract prompt (47% with the plain prompt).
+4. **Duplicate writes were rare** (at most 2%), and the contract prompt removed them.
+5. **A low error rate can hide refusal.** qwen2.5:3b reports few wrong values with the plain prompt because it gives up in 67% of episodes.
+
+Takeaway: contract checks that matter (freshness, version, idempotency) belong in code around the agent, not only in its instructions.
 
 ## Drifts
 
